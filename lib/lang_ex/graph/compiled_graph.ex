@@ -59,7 +59,21 @@ defmodule LangEx.CompiledGraph do
         )
 
       _ ->
-        {:error, :no_pending_interrupt}
+        # Latest checkpoint has no pending interrupts. Fall back to listing
+        # recent checkpoints for a buried interrupt — a resumed continuation
+        # may have saved intermediate checkpoints before the next interrupt
+        # fired, making the latest checkpoint hide the interrupt one.
+        case find_buried_interrupt_checkpoint(cp, config) do
+          %Checkpoint{pending_interrupts: [%{node: node} | _]} = saved ->
+            Pregel.run(
+              graph,
+              saved.state,
+              build_run_opts(opts, graph, resume: %{node: node, value: resume_val}, step: saved.step)
+            )
+
+          _ ->
+            {:error, :no_pending_interrupt}
+        end
     end
   end
 
@@ -67,6 +81,15 @@ defmodule LangEx.CompiledGraph do
     state = resolve_initial_state(graph, input, opts)
     Pregel.run(graph, state, build_run_opts(opts, graph))
   end
+
+  defp find_buried_interrupt_checkpoint(cp, config) do
+    config
+    |> then(&cp.list(&1, limit: 20))
+    |> Enum.find(&has_pending_interrupts?/1)
+  end
+
+  defp has_pending_interrupts?(%Checkpoint{pending_interrupts: ints}),
+    do: is_list(ints) and ints !== []
 
   defp resolve_initial_state(graph, input, opts) do
     with cp when not is_nil(cp) <- graph.checkpointer,

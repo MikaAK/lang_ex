@@ -3,8 +3,14 @@ defmodule LangEx.Stream do
   Streaming graph execution.
 
   Returns an Elixir `Stream` that lazily yields events as the graph
-  executes. Uses a spawned process that runs Pregel and sends events
-  to the consumer via the mailbox.
+  executes. Uses a `Task`-supervised process that runs Pregel and sends
+  events to the consumer via the mailbox.
+
+  The streaming worker runs as a `Task`, which propagates `$callers`
+  and `$ancestors` from the calling process. Libraries that rely on
+  per-PID ownership (e.g. `Ecto.Adapters.SQL.Sandbox.allow/3`, custom
+  per-test sandboxes, or process-dictionary-based stubs) see the
+  consumer in the caller chain.
 
   ## Events
 
@@ -33,8 +39,8 @@ defmodule LangEx.Stream do
   defp start_execution(graph, input, opts) do
     parent = self()
 
-    pid =
-      spawn_link(fn ->
+    {:ok, pid} =
+      Task.start_link(fn ->
         config = Keyword.get(opts, :config, [])
         recursion_limit = Keyword.get(opts, :recursion_limit, 25)
         context = Keyword.get(opts, :context)
