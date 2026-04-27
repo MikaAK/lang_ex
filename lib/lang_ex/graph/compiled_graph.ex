@@ -58,7 +58,7 @@ defmodule LangEx.CompiledGraph do
           build_run_opts(opts, graph, resume: %{node: node, value: resume_val}, step: saved.step)
         )
 
-      _ ->
+      {:ok, %Checkpoint{} = latest_checkpoint} ->
         # Latest checkpoint has no pending interrupts. Fall back to listing
         # recent checkpoints for a buried interrupt — a resumed continuation
         # may have saved intermediate checkpoints before the next interrupt
@@ -72,8 +72,11 @@ defmodule LangEx.CompiledGraph do
             )
 
           _ ->
-            {:error, :no_pending_interrupt}
+            recover_from_next_nodes(graph, latest_checkpoint, opts)
         end
+
+      _ ->
+        {:error, :no_pending_interrupt}
     end
   end
 
@@ -90,6 +93,29 @@ defmodule LangEx.CompiledGraph do
 
   defp has_pending_interrupts?(%Checkpoint{pending_interrupts: ints}),
     do: is_list(ints) and ints !== []
+
+  # Recovery from a stuck checkpoint: graph stopped mid-execution at a
+  # non-interrupt node. Latest checkpoint has queued `next_nodes` but no
+  # pending interrupt anywhere in recent history. Continue from those
+  # queued nodes — the resume value is discarded since there is no
+  # interrupt to feed it to.
+  defp recover_from_next_nodes(graph, %Checkpoint{next_nodes: next_nodes} = saved, opts)
+       when is_list(next_nodes) do
+    case Enum.reject(next_nodes, &(&1 === :__end__)) do
+      [] ->
+        {:error, :no_pending_interrupt}
+
+      runnable ->
+        Pregel.run(
+          graph,
+          saved.state,
+          build_run_opts(opts, graph, next_nodes: runnable, step: saved.step)
+        )
+    end
+  end
+
+  defp recover_from_next_nodes(_graph, _checkpoint, _opts),
+    do: {:error, :no_pending_interrupt}
 
   defp resolve_initial_state(graph, input, opts) do
     with cp when not is_nil(cp) <- graph.checkpointer,
@@ -118,7 +144,8 @@ defmodule LangEx.CompiledGraph do
       context: Keyword.get(opts, :context),
       resume: Keyword.get(overrides, :resume),
       step: Keyword.get(overrides, :step, 0),
-      emit_to: nil
+      emit_to: nil,
+      next_nodes: Keyword.get(overrides, :next_nodes)
     }
   end
 end

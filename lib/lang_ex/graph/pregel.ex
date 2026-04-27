@@ -23,7 +23,8 @@ defmodule LangEx.Pregel do
           context: term(),
           resume: %{node: atom(), value: term()} | nil,
           step: non_neg_integer(),
-          emit_to: pid() | nil
+          emit_to: pid() | nil,
+          next_nodes: [atom()] | nil
         }
 
   @doc "Runs the compiled graph from the start node through to completion."
@@ -37,7 +38,8 @@ defmodule LangEx.Pregel do
       context: nil,
       resume: nil,
       step: 0,
-      emit_to: nil
+      emit_to: nil,
+      next_nodes: nil
     })
   end
 
@@ -65,6 +67,14 @@ defmodule LangEx.Pregel do
         |> resolve_next_nodes(new_state, [node], command_targets)
         |> step(graph, new_state, %{opts | resume: nil, step: opts.step + 1})
     end
+  end
+
+  # Resume from a stuck checkpoint: graph stopped mid-execution at a
+  # non-interrupt node. Continue from the queued nodes instead of
+  # restarting from `:__start__`.
+  defp do_run(graph, state, %{next_nodes: nodes} = opts)
+       when is_list(nodes) and nodes !== [] do
+    step(nodes, graph, state, opts)
   end
 
   defp do_run(graph, state, opts) do
